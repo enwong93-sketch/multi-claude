@@ -85,6 +85,21 @@ Antigravity keeps one SQLite file per conversation (protobuf step records) in `~
 - `multi-claude add <name> --app antigravity` adds another Antigravity instance with its own sign-in profile. Run `agy-export` explicitly for a bulk import.
 - For first-time setup, finish a short conversation in Antigravity and exit the app. Run `multi-claude agy-export` to import and pair the Claude conversations, then run `multi-claude agy-live --watch` and reopen Antigravity. Completed Antigravity text is appended to the JSONL shared by all Claude profiles while Claude Desktop is open. New Claude text is appended after Antigravity fully exits and is available on its next launch.
 
+### Multiple signed-in terminal runtimes
+
+Codex and Antigravity CLI runtimes are optional. Set up two or more runtimes on either platform:
+
+```powershell
+multi-claude add C1 --app codex
+multi-claude add C2 --app codex
+multi-claude add G1 --app antigravity --surface cli
+multi-claude add G2 --app antigravity --surface cli
+```
+
+Run `multi-claude login <name>` once per runtime and sign in with that runtime's account. Run `multi-claude launch <name>` from separate terminals or the generated shortcuts to use independent runtimes. To pick up an existing conversation, run `multi-claude history <name>` and then `multi-claude launch <name> --conversation <id>`. Write to a specific conversation from one runtime at a time. Different conversations can run in parallel.
+
+Each runtime keeps its own sign-in files. The history folders are junctions to a single local store per platform. Use `--history <folder>` on the first runtime to select an existing native history store, or use the default under `<home>/shared`. The same folder is used by later runtimes of that platform. No history is moved or copied. Antigravity uses a private CLI home within the launched process, so home-relative paths inside that CLI resolve there. This feature covers the terminal clients. The desktop launchers and cross-platform sync groups remain separate options.
+
 ### Optional platform groups
 
 Choose any two or all three existing conversations. For example, start with Claude and Codex, then add Antigravity to the same group:

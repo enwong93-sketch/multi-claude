@@ -51,18 +51,26 @@ export function allRuntimes(cfg) {
   return [{ name: cfg.primary.name, userData: cfg.primary.userData, primary: true, app: 'claude' }, ...cfg.runtimes.map(r => ({ app: 'claude', ...r, userData: r.profile }))];
 }
 
-/** Apps a runtime can be. Antigravity keeps all conversations in one fixed ~/.gemini/antigravity folder (not per --user-data-dir), so an extra
- *  Antigravity runtime only needs its own login profile; there is nothing to mirror. */
-export const APPS = Object.freeze(['claude', 'antigravity']);
+export const APPS = Object.freeze(['claude', 'antigravity', 'codex']);
 export const isClaude = rt => (rt.app || 'claude') === 'claude';
+export const isTerminalRuntime = rt => rt.app === 'codex' || (rt.app === 'antigravity' && rt.surface === 'cli');
 
-export function addRuntime(cfg, name, profile, app = 'claude') {
+export function addRuntime(cfg, name, profile, app = 'claude', { surface, history, exe } = {}) {
   validateName(name);
   if (!APPS.includes(app)) throw new Error(`Unknown app "${app}". Use one of: ${APPS.join(', ')}.`);
+  if (surface && (app !== 'antigravity' || !['cli', 'desktop'].includes(surface))) {
+    throw Error('Use --surface cli or --surface desktop with Antigravity.');
+  }
+  const terminal = isTerminalRuntime({ app, surface });
+  if (!terminal && (history || exe)) throw Error('--history and --exe are only for terminal runtimes.');
   if (allRuntimes(cfg).some(r => r.name.toLowerCase() === name.toLowerCase())) throw new Error(`Runtime "${name}" already exists.`);
   const p = resolve(profile || join(cfg.home, name, 'profile'));
   if (allRuntimes(cfg).some(r => resolve(r.userData).toLowerCase() === p.toLowerCase())) throw new Error(`Profile folder ${p} is already used by another runtime.`);
-  const rt = { name, profile: p, color: pickColor(cfg.runtimes.length), ...(app === 'claude' ? {} : { app }) };
+  const current = cfg.runtimes.find(rt => rt.app === app && isTerminalRuntime(rt));
+  const shared = terminal ? resolve(history || current?.history || join(cfg.home, 'shared', app)) : null;
+  if (current && resolve(current.history).toLowerCase() !== shared.toLowerCase()) throw Error(`All ${app} runtimes must use the same history folder.`);
+  const rt = { name, profile: p, color: pickColor(cfg.runtimes.length), ...(app === 'claude' ? {} : { app }),
+    ...(surface ? { surface } : {}), ...(shared ? { history: shared } : {}), ...(exe ? { exe: resolve(exe) } : {}) };
   cfg.runtimes.push(rt);
   return rt;
 }

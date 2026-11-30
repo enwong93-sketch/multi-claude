@@ -40,6 +40,21 @@ Antigravity 每個對話一個 SQLite 檔（protobuf 步驟記錄），存於 `~
 - `multi-claude add <名稱> --app antigravity` 可新增具獨立登入設定檔的 Antigravity 實例。批量匯入請手動執行 `agy-export`。
 - 首次設定時，先在 Antigravity 完成一則簡短對話，再完全退出應用程式。執行 `multi-claude agy-export` 匯入及配對 Claude 對話，再執行 `multi-claude agy-live --watch` 並重新開啟 Antigravity。Claude Desktop 開啟期間，Antigravity 已完成的文字會接到各 Claude 設定檔共用的 JSONL。Claude 的新增文字會在 Antigravity 完全退出後追加，下次開啟時可讀取。
 
+### 終端多帳戶執行環境
+
+Codex 與 Antigravity CLI 都可選用。在任一平台建立兩個或以上執行環境：
+
+```powershell
+multi-claude add C1 --app codex
+multi-claude add C2 --app codex
+multi-claude add G1 --app antigravity --surface cli
+multi-claude add G2 --app antigravity --surface cli
+```
+
+每個執行環境用 `multi-claude login <名稱>` 登入一次。在不同終端或透過捷徑執行 `multi-claude launch <名稱>`，可並行使用。用 `multi-claude history <名稱>` 查看對話 ID，再用 `multi-claude launch <名稱> --conversation <ID>` 接手。不同對話可並行，同一條對話請交替使用各執行環境。
+
+各執行環境獨立保存登入資料。歷史資料夾用目錄接合點連到每個平台的一份本機紀錄。可於建立首個執行環境時用 `--history <資料夾>` 選擇已有歷史，或使用 `<home>/shared` 下的預設位置。Antigravity CLI 會為子程序指定獨立 home，該 CLI 內的 home 相對路徑也會指向該處。此功能涵蓋終端客戶端，桌面啟動器及跨平台同步群組仍可獨立選用。
+
 ### 可選平台同步群組
 
 可選任意兩個平台，亦可三個一起同步。例如先連接 Claude 與 Codex，再將 Antigravity 加入同一群組：

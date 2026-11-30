@@ -3,9 +3,10 @@ import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync, spawn } from 'node:child_process';
 import { homedir } from 'node:os';
-import { loadConfig, saveConfig, addRuntime, allRuntimes, homeDir, configPath, validateName, isClaude } from './config.mjs';
+import { loadConfig, saveConfig, addRuntime, allRuntimes, homeDir, configPath, validateName, isClaude, isTerminalRuntime } from './config.mjs';
 import { listClaudeProcesses, runtimeOf, isMainProcess, endResumeProcesses, extraRuntimeRunning, antigravityRunning } from './proc.mjs';
 import { createSync, runWatch, discoverSides, fileLogger } from './sync.mjs';
+import { findTerminalExe, runTerminalRuntime, sharedAntigravityHistory, sharedCodexHistory } from './terminal-runtimes.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ENTRY = join(ROOT, 'bin', 'multi-claude.mjs');
@@ -24,8 +25,8 @@ export function findAntigravityExe(env = process.env) {
   if (!existsSync(exe)) throw new Error(`Antigravity was not found at ${exe}.`);
   return exe;
 }
-const exeOf = rt => (isClaude(rt) ? findClaudeExe() : findAntigravityExe());
-const appTitle = rt => (isClaude(rt) ? 'Claude' : 'Antigravity');
+const exeOf = rt => isTerminalRuntime(rt) ? findTerminalExe(rt) : isClaude(rt) ? findClaudeExe() : findAntigravityExe();
+const appTitle = rt => rt.app === 'codex' ? 'Codex' : isClaude(rt) ? 'Claude' : 'Antigravity';
 
 const need = cfg => { if (!existsSync(configPath(cfg.home))) throw new Error(`No configuration yet. Run: multi-claude init`); };
 const logOf = cfg => fileLogger(join(cfg.home, 'sync.log'), cfg.logMaxBytes);
@@ -47,7 +48,7 @@ export function writeLauncher(cfg, rt) {
   const dir = join(cfg.home, rt.name); mkdirSync(dir, { recursive: true });
   const vbs = join(dir, 'launch.vbs');
   const q = s => `"""${s}"""`;
-  writeFileSync(vbs, `Option Explicit\r\nCreateObject("WScript.Shell").Run ${q(process.execPath)} & " " & ${q(ENTRY)} & " launch ${rt.name}", 0, False\r\n`);
+  writeFileSync(vbs, `Option Explicit\r\nDim shell\r\nSet shell = CreateObject("WScript.Shell")\r\nshell.Environment("Process")("MULTI_CLAUDE_HOME") = "${cfg.home}"\r\nshell.Run ${q(process.execPath)} & " " & ${q(ENTRY)} & " launch ${rt.name}", ${isTerminalRuntime(rt) ? 1 : 0}, False\r\n`);
   return vbs;
 }
 
@@ -67,16 +68,17 @@ export function cmdShortcuts(args) {
 }
 
 export function cmdAdd(args) {
-  const name = args._[0]; if (!name) throw new Error('Usage: multi-claude add <name> [--app claude|antigravity] [--profile <folder>] [--no-shortcuts]');
+  const name = args._[0]; if (!name) throw new Error('Usage: multi-claude add <name> [--app claude|codex|antigravity] [--surface cli] [--profile <folder>] [--history <folder>] [--exe <path>]');
   const cfg = loadConfig(); need(cfg);
   const app = args.app === undefined ? 'claude' : String(args.app).toLowerCase();
-  const rt = addRuntime(cfg, name, args.profile, app);
+  const rt = addRuntime(cfg, name, args.profile, app, { surface: args.surface, history: args.history, exe: args.exe });
   mkdirSync(rt.profile, { recursive: true });
   saveConfig(cfg);
   console.log(`Added runtime "${rt.name}" with profile ${rt.profile}`);
   if (!args['no-shortcuts']) cmdShortcuts({ _: [rt.name] });
   if (isClaude(rt)) console.log(`Next: multi-claude login ${rt.name}   (opens the runtime and helps the sign-in link reach it)`);
-  else console.log(`Next: multi-claude launch ${rt.name}   (sign in to Antigravity inside that window; conversations live in the shared ~/.gemini/antigravity folder, so nothing is mirrored)`);
+  else if (isTerminalRuntime(rt)) console.log(`Next: multi-claude login ${rt.name}   (private sign-in; shared history: ${rt.history})`);
+  else console.log(`Next: multi-claude launch ${rt.name}   (Antigravity desktop window)`);
 }
 
 export function cmdRemove(args) {
@@ -111,6 +113,8 @@ export function ensureWatcher(cfg) {
 export function cmdLaunch(args) {
   const cfg = loadConfig(); need(cfg);
   const rt = runtimeByName(cfg, args._[0]);
+  if (isTerminalRuntime(rt)) return runTerminalRuntime(rt, { conversation: args.conversation });
+  if (args.conversation) throw Error('--conversation is supported by Codex and Antigravity terminal runtimes.');
   if (!isClaude(rt)) {
     if (antigravityRunning(rt.userData)) { console.log(`${rt.name} is already running.`); return; }
     startApp(rt); console.log(`Started ${rt.name} (Antigravity).`); return;
@@ -127,6 +131,7 @@ export function cmdLaunch(args) {
 export function cmdLogin(args) {
   const cfg = loadConfig(); need(cfg);
   const rt = runtimeByName(cfg, args._[0]);
+  if (isTerminalRuntime(rt)) return runTerminalRuntime(rt, { login: true });
   if (rt.primary) throw new Error('The primary runtime signs in the normal way.');
   if (!isClaude(rt)) throw new Error('login is only for Claude runtimes. Antigravity: launch it and sign in inside its window.');
   const minutes = Number(args.minutes || 10);
@@ -137,6 +142,17 @@ export function cmdLogin(args) {
   cmdLaunch({ _: [rt.name] });
   console.log(`Sign in inside the "${rt.name}" window now. The helper runs for ${minutes} minutes and forwards the sign-in link from the browser to it.`);
   console.log(`After the first sign-in: open the Code tab once, then close and reopen "${rt.name}" so it picks up the mirrored session list.`);
+}
+
+export async function cmdRuntimeHistory(args) {
+  const cfg = loadConfig(); need(cfg);
+  const rt = runtimeByName(cfg, args._[0]);
+  if (!isTerminalRuntime(rt)) throw Error('Choose a terminal runtime.');
+  if (rt.app === 'codex') {
+    for (const id of sharedCodexHistory(rt)) console.log(id);
+    return;
+  }
+  for (const { id, title } of await sharedAntigravityHistory(cfg, rt)) console.log(`${id}  ${title}`);
 }
 
 /** Claude Code sessions -> Antigravity conversations (agy CLI store + desktop app store). Needs Node 22.5+ (node:sqlite). */
@@ -250,7 +266,10 @@ export function cmdSync(args) {
 export function cmdStatus() {
   const cfg = loadConfig(); need(cfg);
   const runtimes = allRuntimes(cfg).filter(isClaude); const procs = listClaudeProcesses();
-  for (const r of allRuntimes(cfg).filter(r => !isClaude(r))) console.log(`${r.name.padEnd(12)} app:${antigravityRunning(r.userData) ? 'running' : 'stopped'}  (Antigravity, conversations shared via ~/.gemini/antigravity)`);
+  for (const r of allRuntimes(cfg).filter(r => !isClaude(r))) {
+    if (isTerminalRuntime(r)) console.log(`${r.name.padEnd(12)} ${appTitle(r)} CLI  shared history: ${r.history}`);
+    else console.log(`${r.name.padEnd(12)} app:${antigravityRunning(r.userData) ? 'running' : 'stopped'}  (Antigravity desktop)`);
+  }
   for (const r of runtimes) {
     const mine = procs.filter(p => runtimeOf(p.cmd, runtimes)?.name === r.name);
     const main = mine.some(p => isMainProcess(p.cmd)); const convs = mine.filter(p => /stream-json/.test(p.cmd)).length;
@@ -273,7 +292,7 @@ export function cmdDoctor() {
   console.log(`INFO Antigravity ${agy ? 'installed: ' + agy : 'not installed (optional)'}`);
   const cfg = loadConfig(); ok(existsSync(configPath(cfg.home)), `config ${configPath(cfg.home)}`);
   for (const r of allRuntimes(cfg)) {
-    if (!isClaude(r)) { ok(existsSync(r.userData), `${r.name}: Antigravity profile ${r.userData}`); continue; }
+    if (!isClaude(r)) { ok(existsSync(r.userData), `${r.name}: ${appTitle(r)} profile ${r.userData}`); continue; }
     ok(existsSync(r.userData), `${r.name}: userData ${r.userData}`);
     ok(discoverSides(cfg).some(s => s.runtime === r.name), `${r.name}: has a claude-code-sessions\\<account>\\<org> folder (appears after the first Code use)`);
   }
